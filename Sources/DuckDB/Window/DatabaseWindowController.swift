@@ -1276,7 +1276,7 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     func setMode(_ target: WindowMode, asking: Bool = true) {
         guard !machine.isSwitching, target != machine.mode, gate.allows("mode") else { updateChrome(); return }
         let question = asking ? ModeSwitch.question(from: machine.mode, to: target, runningQueries: model.runningCount, terminalIsRunning: terminalIsRunning,
-                                                    confirmClose: environment.appSettings.confirmClose, handsOver: model.handsOverToTerminal) : .none
+                                                    confirmClose: environment.appSettings.confirmClose, handsOver: false) : .none
         guard question != .none else {
             Task { await performSwitch(to: target) }
             return
@@ -1299,9 +1299,8 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         queryArea.rememberSelection()
         switch target {
         case .terminal:
-            // The instance lets go of the file; the tabs keep their texts. (A database in
-            // memory stays open behind the terminal: there is no file to let go of.)
-            await model.suspend()
+            // The terminal is DuckDB's shell on the selected tab's session: the instance stays open, nothing is handed over.
+            model.saveNow()
             guard !closed else { return }
             // The window becomes a terminal window: no toolbar, no sidebar (the catalog cannot be
             // read while the client has the file anyway).
@@ -1314,13 +1313,9 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
             modeContainer.show(editor: surfaces)
             applyChrome(for: .editor)
             machine.finish(success: true)
-            do {
-                try await model.resume()
-                showCatalog()
-            } catch {
-                // The pane says what went wrong; the mode switch offers the terminal again.
-                results.reload()
-            }
+            // What the shell did (tables, attached databases) shows in the catalog.
+            model.refreshCatalog()
+            showCatalog()
             queryArea.editor?.focus()
         }
         updateChrome()
@@ -1330,7 +1325,7 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     /// The existing terminal controller, with its view in this window instead of its own: it
     /// is created as for a terminal window, never shown, and lends its content view.
     private func startTerminal() {
-        // (The app is quitting: a client started now would be started to be hung up, with the file in its hands meanwhile.)
+        // (The app is quitting: a shell started now would be started to be ended.)
         guard !gate.isQuitting else { return }
         let controller = TerminalWindowController(settings: environment.appSettings, names: WindowNames(), neighbour: nil)
         controller.hostWindow = window
@@ -1348,9 +1343,6 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         // Nothing but the terminal in the window; what there is to say about it is a dimmed
         // first line in the terminal itself.
         modeContainer.show(terminal: view, banner: nil, appearance: window.effectiveAppearance)
-        let attachedFiles = model.catalog.databases.filter { !$0.isMain && $0.path != nil }.map(\.name)
-        let fileViews = AskFileViews.names(in: model.catalog).values.sorted()
-        if let note = ModeSwitch.banner(for: model.location, attached: attachedFiles, fileViews: fileViews) { controller.showPreamble(note) }
         // A window that came back in Terminal mode: one grey line about what did not.
         if let restoredPreamble {
             controller.showPreamble(restoredPreamble)
@@ -1363,17 +1355,21 @@ final class DatabaseWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
             if self.machine.mode == .terminal, !self.machine.isSwitching { Task { await self.performSwitch(to: .editor) } }
         }
         window.makeFirstResponder(view.subviews.first)
-        let executable = environment.clientURL.path, directory = environment.homeDirectory
-        let arguments = ModeSwitch.clientArguments(for: model.location, readOnly: model.options.readOnly)
+        // The shell runs on the selected tab's session: its temporary tables, settings and transaction are the terminal's.
+        guard let session = model.selectedTab?.session else {
+            controller.showPreamble("The database is not open: there is no session for the terminal.")
+            return
+        }
         environment.whenEnvironmentReady { [weak self, weak controller] environment in
             // (The environment may arrive late: not for a window that has closed, a terminal that was left, or an app that quits.)
             guard let self, let controller, self.terminal === controller, !self.closed, !self.gate.isQuitting else { return }
-            controller.start(executable: executable, arguments: arguments, environment: environment, directory: directory)
+            var shellEnvironment = environment
+            if shellEnvironment["TERM"] == nil { shellEnvironment["TERM"] = "xterm-256color" }
+            Task { await controller.startShell(session: session, environment: shellEnvironment) }
         }
     }
 
-    /// Ends the client and waits until it has let go of the file (it gets a hang-up, and is
-    /// killed after two seconds if it does not leave).
+    /// Ends the shell (or the client) and waits until it has ended: the session is the editor's again then.
     private func endTerminal() async {
         guard let controller = terminal else { return }
         terminal = nil
