@@ -30,9 +30,9 @@ private final class Terminal: @unchecked Sendable {
     var ending: ShellEnd? { lock.withLock { endings.first } }
     var endCount: Int { lock.withLock { endings.count } }
 
-    func open(_ session: Session, _ kind: ShellConnection) async throws {
+    func open(_ session: Session) async throws {
         shell = try await session.openShell(
-            connection: kind, size: ShellTerminalSize(columns: 100, rows: 30),
+            size: ShellTerminalSize(columns: 100, rows: 30),
             environment: ["TERM": "xterm-256color", "COLORFGBG": "15;0", "DUCKDB_HISTORY": "/dev/null"],
             onOutput: { [self] bytes in lock.withLock { text += String(decoding: bytes, as: UTF8.self) } },
             onEnd: { [self] end in lock.withLock { endings.append(end) } })
@@ -72,7 +72,7 @@ struct ShellTests {
         _ = await session.run("CREATE TEMP TABLE mine AS SELECT 42 AS answer", onProgress: nil)
 
         let terminal = Terminal()
-        try await terminal.open(session, .session)
+        try await terminal.open(session)
         await terminal.sync(1)
         terminal.type("SELECT answer FROM mine;")
         await terminal.expect("42")
@@ -94,7 +94,7 @@ struct ShellTests {
         #expect(end?.message == nil)
         // ... and takes it back when the person quits.
         let outcome = await waiting.value
-        guard case .result = outcome.status else { Issue.record("the session did not run after the shell: \(outcome.status)"); return }
+        guard case .result = outcome.status else { Issue.record("the session did not run after the shell: \(outcome.status) \(terminal.output.suffix(300).debugDescription)"); return }
         // The engine's own settings are back: an error is the engine's structured one again.
         let failed = await session.run("SELECT * FROM nothing_here", onProgress: nil)
         guard case .failed(let error) = failed.status else { Issue.record("expected a failure"); return }
@@ -104,32 +104,12 @@ struct ShellTests {
         await instance.close()
     }
 
-    @Test func aNewConnectionSeesTheDatabaseButNotTheSessionsOwn() async throws {
-        let scratch = try Scratch()
-        let instance = try await scratch.engine.open(.memory, options: scratch.options())
-        let session = try instance.newSession()
-        _ = await session.run("CREATE TEMP TABLE mine AS SELECT 42 AS answer", onProgress: nil)
-
-        let terminal = Terminal()
-        try await terminal.open(session, .new)
-        await terminal.sync(1)
-        terminal.type("SELECT * FROM mine;")
-        await terminal.expect("does not exist")
-        terminal.type(".quit")
-        #expect(await terminal.waitForEnd()?.code == 0)
-        // The session was free all along.
-        let outcome = await session.run("SELECT answer FROM mine", onProgress: nil)
-        guard case .result = outcome.status else { Issue.record("\(outcome.status)"); return }
-        await session.close()
-        await instance.close()
-    }
-
     @Test func controlCInterruptsAStatementAndTheShellGoesOn() async throws {
         let scratch = try Scratch()
         let instance = try await scratch.engine.open(.memory, options: scratch.options())
         let session = try instance.newSession()
         let terminal = Terminal()
-        try await terminal.open(session, .session)
+        try await terminal.open(session)
         await terminal.sync(1)
         terminal.type("SELECT count(*) FROM range(100000000000) a, range(1000) b;")
         try await Task.sleep(nanoseconds: 700_000_000)
@@ -146,7 +126,7 @@ struct ShellTests {
         let instance = try await scratch.engine.open(.memory, options: scratch.options())
         let session = try instance.newSession()
         let terminal = Terminal()
-        try await terminal.open(session, .session)
+        try await terminal.open(session)
         await terminal.sync(1)
         terminal.type("SELECT count(*) FROM range(100000000000) a, range(1000) b;")
         try await Task.sleep(nanoseconds: 700_000_000)

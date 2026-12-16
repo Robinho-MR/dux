@@ -1,6 +1,6 @@
 // The DuckDB shell inside the app (tools/shell of DuckDB, duckdb_v2_shell.h) on a pseudo-terminal this process owns:
-// the terminal view reads and writes the primary side, the shell runs on the replica side on a connection of the
-// engine. Internal; the contract is Contract/Shell.swift.
+// the terminal view reads and writes the primary side, the shell runs on the replica side on the session's
+// connection. Internal; the contract is Contract/Shell.swift.
 internal import CDuckDB
 import CPty
 import Foundation
@@ -141,28 +141,18 @@ extension LocalSession {
     /// What the shell needs the connection to say, not what the engine's own questions need (LocalSession.ownSettings).
     static let shellSettings = ["SET errors_as_json = false", "SET enable_progress_bar_print = true"]
 
-    func openShell(connection kind: ShellConnection, size: ShellTerminalSize, environment: [String: String],
+    func openShell(size: ShellTerminalSize, environment: [String: String],
                    onOutput: @escaping @Sendable ([UInt8]) -> Void,
                    onEnd: @escaping @Sendable (ShellEnd) -> Void) async throws -> ShellTerminal {
         guard lock.withLock({ !closed }) else { throw EngineError.closed }
         let shell = try LocalShell(size: size, environment: environment, onOutput: onOutput, onEnd: onEnd)
-        switch kind {
-        case .session:
-            // On the session's queue: nothing else runs on its connection until the shell ends.
-            worker.queue.async { [self] in
-                let connection = worker.connection
-                for setting in LocalSession.shellSettings { _ = try? connection.execute(setting) }
-                do { try connection.withHandle { shell.run(on: $0!) } } catch { shell.fail("The session is closed.") }
-                for setting in LocalSession.ownSettings { _ = try? connection.execute(setting) }
-                noteState()
-            }
-        case .new:
-            let connection = try instance.database.connect()
-            Thread.detachNewThread {
-                for setting in LocalSession.shellSettings { _ = try? connection.execute(setting) }
-                do { try connection.withHandle { shell.run(on: $0!) } } catch { shell.fail("The database is closed.") }
-                connection.close()
-            }
+        // On the session's queue: nothing else runs on its connection until the shell ends.
+        worker.queue.async { [self] in
+            let connection = worker.connection
+            for setting in LocalSession.shellSettings { _ = try? connection.execute(setting) }
+            do { try connection.withHandle { shell.run(on: $0!) } } catch { shell.fail("The session is closed.") }
+            for setting in LocalSession.ownSettings { _ = try? connection.execute(setting) }
+            noteState()
         }
         return shell
     }

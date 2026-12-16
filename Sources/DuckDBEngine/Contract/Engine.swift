@@ -586,13 +586,13 @@ public protocol Session: AnyObject, Sendable {
     func close()
 
     /// The DuckDB shell on this session (Shell.swift). Engines without one throw.
-    func openShell(connection: ShellConnection, size: ShellTerminalSize, environment: [String: String],
+    func openShell(size: ShellTerminalSize, environment: [String: String],
                    onOutput: @escaping @Sendable ([UInt8]) -> Void,
                    onEnd: @escaping @Sendable (ShellEnd) -> Void) async throws -> ShellTerminal
 }
 
 public extension Session {
-    func openShell(connection: ShellConnection, size: ShellTerminalSize, environment: [String: String],
+    func openShell(size: ShellTerminalSize, environment: [String: String],
                    onOutput: @escaping @Sendable ([UInt8]) -> Void,
                    onEnd: @escaping @Sendable (ShellEnd) -> Void) async throws -> ShellTerminal {
         throw EngineError.failed("This engine has no shell.")

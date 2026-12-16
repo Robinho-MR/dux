@@ -1775,8 +1775,8 @@ ThirdParty/                                licences (DuckDB, Sparkle, SwiftTerm)
 ## The shell inside the app (`Session.openShell`)
 
 `Sources/DuckDBEngine/Local/LocalShell.swift` runs DuckDB's own command line shell (`tools/shell`, `duckdb_v2_shell.h`)
-inside the app, on a pseudo-terminal this process owns, on the session's connection (`.session`: its temporary objects,
-settings and transaction) or on a new one (`.new`). A terminal view takes `onOutput` and calls `write`/`resize`/`close`,
+inside the app, on a pseudo-terminal this process owns, on the session's own connection (its temporary objects,
+settings and transaction; there is no separate-connection mode). A terminal view takes `onOutput` and calls `write`/`resize`/`close`,
 as it does with `PtyProcess`. It needs an engine built from DuckDB sources that have the shell library (not the official
 archives): `libduckdb_shell.a` next to `libduckdb_static.a` in `build/engine/lib`, and `duckdb_v2_shell.h` in
 `build/engine/include`. On the Mac the shell library goes into `scripts/build-duckdb-dylib.sh`'s whole-archive list.
