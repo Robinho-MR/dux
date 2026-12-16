@@ -584,6 +584,19 @@ public protocol Session: AnyObject, Sendable {
 
     /// Interrupts, then closes the connection. Temporary tables of the session are gone.
     func close()
+
+    /// The DuckDB shell on this session (Shell.swift). Engines without one throw.
+    func openShell(size: ShellTerminalSize, environment: [String: String],
+                   onOutput: @escaping @Sendable ([UInt8]) -> Void,
+                   onEnd: @escaping @Sendable (ShellEnd) -> Void) async throws -> ShellTerminal
+}
+
+public extension Session {
+    func openShell(size: ShellTerminalSize, environment: [String: String],
+                   onOutput: @escaping @Sendable ([UInt8]) -> Void,
+                   onEnd: @escaping @Sendable (ShellEnd) -> Void) async throws -> ShellTerminal {
+        throw EngineError.failed("This engine has no shell.")
+    }
 }
 
 public extension Session {

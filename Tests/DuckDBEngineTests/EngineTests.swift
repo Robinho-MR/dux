@@ -478,7 +478,7 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
         #expect(mkfifo(pipe, 0o600) == 0)
         try "a\n1\n".write(toFile: folder.appendingPathComponent("file.csv").path, atomically: true, encoding: .utf8)
         // Should the interrupt not end it, the test does after a while, as a writer would: nothing is left waiting.
-        func poke() { let writer = Darwin.open(pipe, O_WRONLY | O_NONBLOCK); if writer >= 0 { Darwin.close(writer) } }
+        func poke() { let writer = open(pipe, O_WRONLY | O_NONBLOCK); if writer >= 0 { close(writer) } }
         // A pattern does not get to the pipe: DuckDB lists files only.
         #expect(try await scalar(session, "SELECT count(*) FROM '\(folder.path)/*.csv'") == "1")
         for statement in ["SELECT * FROM read_csv('\(pipe)')", "CREATE TABLE fed AS FROM '\(pipe)'"] {
@@ -519,7 +519,7 @@ func substring(_ text: String, _ range: UTF16Range?) -> String? {
         let session = try instance.newSession()
         let pipe = scratch.directory.appendingPathComponent("feed.csv").path
         #expect(mkfifo(pipe, 0o600) == 0)
-        func poke() { let writer = Darwin.open(pipe, O_WRONLY | O_NONBLOCK); if writer >= 0 { Darwin.close(writer) } }
+        func poke() { let writer = open(pipe, O_WRONLY | O_NONBLOCK); if writer >= 0 { close(writer) } }
         for round in 0..<40 {
             async let running = session.run(round % 2 == 0 ? "SELECT * FROM read_csv('\(pipe)')" : "CREATE TABLE fed\(round) AS FROM '\(pipe)'", onProgress: nil)
             while (session as? LocalSession)?.isRunningForTests != true { await Task.yield() }

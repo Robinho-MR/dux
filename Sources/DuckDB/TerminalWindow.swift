@@ -3,6 +3,7 @@
 // starts the client itself; no Terminal, no shell in between, nothing typed.
 import AppKit
 import LauncherCore
+import DuckDBEngine
 import SwiftTerm
 
 // MARK: - colours
@@ -141,6 +142,9 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
     private let terminalView: DuckTerminalView
     private let container: NSView
     private var process: PtyProcess?
+    /// The DuckDB shell running inside the app on a session's connection (`startShell`), instead of a client process.
+    private var shell: ShellTerminal?
+    private var shellHasEnded = false
     private var closed = false
     private var sawOutput = false
     /// Takes requests to change the window's colours out of what the program prints.
@@ -277,10 +281,10 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
     }
 
     /// DuckDB is running in this window.
-    var sessionIsRunning: Bool { process?.isRunning ?? false }
+    var sessionIsRunning: Bool { process?.isRunning ?? (shell != nil && !shellHasEnded) }
     /// For checks: the client's process, and typing to it.
     var childForChecks: pid_t? { process.flatMap { $0.isRunning ? $0.pid : nil } }
-    func writeForChecks(_ text: String) { process?.write(Array(text.utf8)) }
+    func writeForChecks(_ text: String) { sendToProgram(Array(text.utf8)) }
     var terminalForChecks: Terminal { terminalView.getTerminal() }
     /// Everything, selected and as Copy would give it.
     func selectAllForChecks() -> String {
@@ -350,6 +354,48 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
         } catch {
             NSLog("dux: %@", error.localizedDescription)
             show(message: SessionEnd.startFailureMessage(executable: executable, reason: error.localizedDescription))
+        }
+    }
+
+    /// Starts DuckDB's shell inside the app on `session`'s own connection (its temporary objects, settings and
+    /// transaction are the shell's), instead of a client process on the database file. If it cannot be started, the
+    /// window says why.
+    func startShell(session: Session, environment: [String: String]) async {
+        guard !closed, process == nil, shell == nil else { return }
+        let size = terminalSize
+        do {
+            let opened = try await session.openShell(
+                size: ShellTerminalSize(columns: size.columns, rows: size.rows, pixelWidth: size.pixelWidth, pixelHeight: size.pixelHeight),
+                environment: environment,
+                onOutput: { [weak self] bytes in
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(bytes) } }
+                },
+                onEnd: { [weak self] end in
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.shellEnded(end) } }
+                })
+            if closed { opened.close() } else { shell = opened }
+        } catch {
+            NSLog("dux: %@", error.localizedDescription)
+            show(message: SessionEnd.startFailureMessage(executable: "the DuckDB shell", reason: error.localizedDescription))
+        }
+    }
+
+    private func shellEnded(_ end: ShellEnd) {
+        shellHasEnded = true
+        ended(.exited(end.code == 0 ? 0 : 1))
+    }
+
+    /// What was typed: to the shell inside the app, or to the client process.
+    func sendToProgram(_ bytes: [UInt8]) {
+        if let shell { shell.write(bytes) } else { process?.write(bytes) }
+    }
+
+    private func resizeProgram() {
+        if let shell {
+            let size = terminalSize
+            shell.resize(columns: size.columns, rows: size.rows, pixelWidth: size.pixelWidth, pixelHeight: size.pixelHeight)
+        } else {
+            process?.resize(to: terminalSize)
         }
     }
 
@@ -537,7 +583,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
                     Timeline.note("line \(line)")
                     Timeline.noteMemory()
                     self.hadInput = true
-                    self.process?.write(Array((line + "\r").utf8))
+                    self.sendToProgram(Array((line + "\r").utf8))
                 }
             } }
             RunLoop.main.add(timer, forMode: .common)
@@ -648,6 +694,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
     /// The app is quitting: the program is told as a closing terminal tells it.
     func hangUp() {
         process?.hangUp()
+        shell?.close()
     }
 
     // MARK: NSWindowDelegate
@@ -743,6 +790,7 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
         settingsObserver = nil
         // Closing the window ends its DuckDB, as closing a terminal window does.
         process?.hangUp()
+        shell?.close()
         terminalView.terminalDelegate = nil
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
@@ -779,14 +827,16 @@ final class TerminalWindowController: NSObject, NSWindowDelegate, NSMenuItemVali
         // The view has now counted its columns without leaving room for its scroll bar
         // (SwiftTerm 1.11.2); being given its size again makes it count properly.
         terminalView.setFrameSize(terminalView.frame.size)
-        process?.resize(to: terminalSize)
+        resizeProgram()
     }
 
     /// Forgets everything above and on the screen (PtyProcess.clear: at the prompt DuckDB is asked to draw it again).
     @objc func clearTerminal(_ sender: Any?) {
-        let clear = PtyProcess.clear(isRunning: process?.isRunning ?? false, readsKeysItself: process?.readsKeysItself ?? false)
+        // (The shell inside the app is taken to read its keys while it runs: it draws its prompt again when it can.)
+        let inApp = shell != nil && !shellHasEnded
+        let clear = PtyProcess.clear(isRunning: inApp || (process?.isRunning ?? false), readsKeysItself: inApp || (process?.readsKeysItself ?? false))
         terminalView.feed(text: clear.fed)
-        process?.write(clear.typed)
+        sendToProgram(clear.typed)
     }
 
     /// Paste chosen with the mouse (the context menu): input without a key.
@@ -820,7 +870,7 @@ extension TerminalWindowController: TerminalViewDelegate {
     /// The window was resized (or the text size changed): the pseudo-terminal gets the new
     /// size, and DuckDB a SIGWINCH, so that its tables use the new width.
     nonisolated func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-        MainActor.assumeIsolated { process?.resize(to: terminalSize) }
+        MainActor.assumeIsolated { resizeProgram() }
     }
 
     /// Keys and pasted text, as the bytes a terminal sends; also the terminal's own answers
@@ -828,7 +878,7 @@ extension TerminalWindowController: TerminalViewDelegate {
     /// why this is not where "something was typed" is noted.
     nonisolated func send(source: TerminalView, data: ArraySlice<UInt8>) {
         let bytes = Array(data)
-        MainActor.assumeIsolated { process?.write(terminalView.isPasting ? Paste.forTheProgram(bytes) : bytes) }
+        MainActor.assumeIsolated { sendToProgram(terminalView.isPasting ? Paste.forTheProgram(bytes) : bytes) }
     }
 
     /// A program asks for a window title (OSC 0/2). The window stays "DuckDB".
