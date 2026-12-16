@@ -16,6 +16,8 @@
 #include "duckdb.h"
 #include "duckdb_v2.h"
 #include "duckdb_static_extension.h"
+// The command line shell that runs inside the app (tools/shell of DuckDB); only LocalShell uses it.
+#include "duckdb_v2_shell.h"
 
 #ifdef __cplusplus
 extern "C" {

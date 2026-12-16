@@ -22,4 +22,11 @@ int duckdb_pty_spawn(const char *path, char *const argv[], char *const envp[], c
 #define DUCKDB_PTY_STEP_DIRECTORY 2  // changing to `directory`
 #define DUCKDB_PTY_STEP_EXECUTE 3    // executing `path`
 
+
+/// Opens a pseudo-terminal of `columns` x `rows` characters without starting a program on it: for a program that
+/// runs inside this process on the replica side (the DuckDB shell), while the caller reads and writes the primary
+/// side. Both descriptors are close-on-exec. Returns 0, or the errno of what failed.
+int duckdb_pty_open(unsigned short columns, unsigned short rows, unsigned short pixel_width, unsigned short pixel_height,
+                    int *primary, int *replica);
+
 #endif

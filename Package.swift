@@ -39,7 +39,7 @@ let engineDir = Context.environment["DUCKDB_ENGINE_DIR"].flatMap { $0.isEmpty ? 
 // httpfs_extension, ssl and crypto are not DuckDB's download: scripts/build-httpfs.sh builds
 // them (httpfs from the sources of DuckDB's own extension, with OpenSSL) into the same directory.
 // fts_extension (full-text search) likewise: scripts/build-fts.sh, from DuckDB's duckdb-fts.
-let engineLibraries = ["duckdb_static", "core_functions_extension", "autocomplete_extension", "icu_extension",
+let engineLibraries = ["duckdb_shell", "duckdb_static", "core_functions_extension", "autocomplete_extension", "icu_extension",
                        "json_extension", "parquet_extension", "duckdb_loadable_extensions", "duckdb_httplib",
                        "httpfs_extension", "ssl", "crypto", "fts_extension"]
 // On Windows the engine is not these archives but DuckDB's own shared library: duckdb.dll and
@@ -100,7 +100,7 @@ let engineLink: [LinkerSetting] = [.unsafeFlags(
     ["-use-ld=lld", "-Xlinker", "-z", "-Xlinker", "nostart-stop-gc", "-L" + engineDir + "/lib", "-Xlinker", "--start-group"] + engineLibraries.map { "-l" + $0 } + ["-Xlinker", "--end-group",
      // (The C++ library by its file's name: on Ubuntu 22.04 the compiler looks in the newest
      // gcc's folder, which has no libstdc++.so unless that gcc's -dev package is installed.)
-     "-lcurl", "-l:libstdc++.so.6", "-lm", "-ldl", "-lpthread"])]
+     "-lcurl", "-l:libstdc++.so.6", "-lutil", "-lm", "-ldl", "-lpthread"])]
 #endif
 // A Swift target that imports CDuckDB has to find duckdb.h as well, and so has every target
 // that depends on one (the compiler looks at the modules behind a module, too).
@@ -120,6 +120,9 @@ let portableTargets: [Target] = [
     // The name the app gives itself on DuckDB's own requests ("dux/0.2.0", DuckDB's setting
     // custom_user_agent): for everything that opens a database. Foundation only.
     .target(name: "ClientIdentity", path: "Sources/ClientIdentity"),
+    // Pseudo-terminals: starting a program on one (the steps between fork and exec, in C), and opening one for the
+    // shell that runs inside the app (DuckDBEngine's LocalShell).
+    .target(name: "CPty", path: "Sources/CPty"),
     // What the app is called, and its own settings (appearance, text size, the question before closing): for the
     // Mac's windows (through LauncherCore) and for the window for Windows. Foundation only.
     .target(name: "AppBasics", path: "Sources/AppBasics"),
@@ -130,7 +133,7 @@ let portableTargets: [Target] = [
     .testTarget(name: "SystemLoadTests", dependencies: ["SystemLoad"], path: "Tests/SystemLoadTests", swiftSettings: testSettings),
     // The engine behind the app's own windows: the public contract (protocols and value types)
     // and its implementation on DuckDB. Foundation only; see ARCHITECTURE.md.
-    .target(name: "DuckDBEngine", dependencies: ["CDuckDB", "ClientIdentity", sha256Fallback], path: "Sources/DuckDBEngine",
+    .target(name: "DuckDBEngine", dependencies: ["CDuckDB", "CPty", "ClientIdentity", sha256Fallback], path: "Sources/DuckDBEngine",
             swiftSettings: engineSwift),
     // The same contract with canned data, delays and progress: for building and testing the
     // user interface without a database. Knows nothing of CDuckDB.
@@ -171,6 +174,8 @@ let portableTargets: [Target] = [
     // that it builds on Linux too (scripts/build-linux.sh; docs/DEVELOPING.md, "duckdb-ask on Linux"),
     // and is prepared for Windows (scripts/build-windows.ps1; "The shared code on Windows").
     .executableTarget(name: "duckdb-ask", dependencies: ["AskCommandLine"], path: "Sources/DuckDBAsk", swiftSettings: engineSwift),
+    // The DuckDB shell inside the app, through a pseudo-terminal.
+    .testTarget(name: "ShellTests", dependencies: ["DuckDBEngine"], path: "Tests/ShellTests", swiftSettings: testSettings + engineSwift),
     .testTarget(name: "AssistantTests", dependencies: ["Assistant"], path: "Tests/AssistantTests", swiftSettings: testSettings),
     .testTarget(name: "SHA256FallbackTests", dependencies: ["SHA256Fallback"], path: "Tests/SHA256FallbackTests", swiftSettings: testSettings),
     // For tests only: a small web server on 127.0.0.1 with the system's own sockets, and the stand-in for the model's
@@ -234,8 +239,6 @@ let appTargets: [Target] = [
     // What can be tested without a screen: where the app is, the move to Applications, the
     // shell PATH, a program on a pseudo-terminal and its environment. Foundation only.
     .target(name: "LauncherCore", dependencies: ["CPty", "AppBasics"], path: "Sources/LauncherCore"),
-    // Starting a program on a pseudo-terminal: the steps between fork and exec, in C.
-    .target(name: "CPty", path: "Sources/CPty"),
     .executableTarget(
         name: "DuckDB",
         dependencies: ["AppViews", "SystemLoad", "ChartViews", "VegaLite", .product(name: "Sparkle", package: "Sparkle"), .product(name: "SwiftTerm", package: "SwiftTerm"), "LauncherCore",

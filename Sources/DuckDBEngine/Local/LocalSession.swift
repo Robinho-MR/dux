@@ -25,7 +25,7 @@ final class LocalSession: Session, @unchecked Sendable {
     /// Set by interrupt() for the statement that is running; cleared when the next one starts.
     private var interruptRequested = false
     private var running = false
-    private var closed = false
+    var closed = false
     /// Whether a read-only run looks at the statement before DuckDB does (LocalExploring.swift).
     /// Tests switch it off to see what DuckDB's read-only transaction refuses by itself.
     var readOnlyChecksText = true

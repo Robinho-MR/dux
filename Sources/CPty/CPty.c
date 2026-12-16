@@ -9,7 +9,11 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
+#ifdef __APPLE__
 #include <util.h>
+#else
+#include <pty.h>
+#endif
 
 // What the child tells the parent when it could not become the program: which step, and errno.
 struct failure {
