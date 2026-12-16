@@ -453,9 +453,9 @@ final class LocalSyntax: SQLSyntax, @unchecked Sendable {
             let cNames = names.map { strdup($0) }, cValues = values.map { strdup($0) }
             #endif
             defer { (cNames + cValues).forEach { free($0) } }
-            var nameViews = zip(names, cNames).map { duckdb_v2_str(ptr: UnsafePointer($1), len: idx_t($0.utf8.count)) }
-            var valueViews = zip(values, cValues).map { duckdb_v2_str(ptr: UnsafePointer($1), len: idx_t($0.utf8.count)) }
-            created = duckdb_v2_instance_create_with_options(environment, &nameViews, &valueViews, idx_t(names.count), &instance, &error) == DUCKDB_V2_ERROR_NONE
+            let namePointers = cNames.map { UnsafePointer<CChar>($0) }, valuePointers = cValues.map { UnsafePointer<CChar>($0) }
+            let nameLengths = names.map { idx_t($0.utf8.count) }, valueLengths = values.map { idx_t($0.utf8.count) }
+            created = duckdb_v2_instance_create_with_options(environment, namePointers, nameLengths, valuePointers, valueLengths, idx_t(names.count), &instance, &error) == DUCKDB_V2_ERROR_NONE
             if !created {
                 // Without the options rather than not at all (errors then come without a position).
                 _ = duckdb_v2_error_info_destroy(&error)
@@ -476,10 +476,11 @@ final class LocalSyntax: SQLSyntax, @unchecked Sendable {
     }
 
     private static func take(_ error: inout duckdb_v2_error_info_handle?) -> String {
-        var view = duckdb_v2_str()
+        var pointer: UnsafePointer<CChar>?
+        var length: idx_t = 0
         var text = ""
-        if error != nil, duckdb_v2_error_info_get_text(error, &view) == DUCKDB_V2_ERROR_NONE, let pointer = view.ptr {
-            text = String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(view.len)), as: UTF8.self)
+        if error != nil, duckdb_v2_error_info_get_text(error, &pointer, &length) == DUCKDB_V2_ERROR_NONE, let pointer {
+            text = String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(length)), as: UTF8.self)
         }
         _ = duckdb_v2_error_info_destroy(&error)
         return text
@@ -538,8 +539,8 @@ final class LocalSyntax: SQLSyntax, @unchecked Sendable {
             lock.lock(); defer { lock.unlock() }
             var error: duckdb_v2_error_info_handle?
             var iterator: duckdb_v2_token_iterator_handle?
-            var view = duckdb_v2_str(ptr: UnsafeRawPointer(bytes.baseAddress)?.assumingMemoryBound(to: CChar.self), len: idx_t(bytes.count))
-            guard duckdb_v2_tokenize_sql(connection, &view, &iterator, &error) == DUCKDB_V2_ERROR_NONE else {
+            let base = UnsafeRawPointer(bytes.baseAddress)?.assumingMemoryBound(to: CChar.self)
+            guard duckdb_v2_tokenize_sql(connection, base, idx_t(bytes.count), &iterator, &error) == DUCKDB_V2_ERROR_NONE else {
                 _ = duckdb_v2_error_info_destroy(&error)
                 return []
             }
@@ -688,7 +689,7 @@ final class LocalSyntax: SQLSyntax, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var error: duckdb_v2_error_info_handle?
         var iterator: duckdb_v2_statement_iterator_handle?
-        guard duckdb_v2_parse_sql(connection, statement, false, &iterator, &error) == DUCKDB_V2_ERROR_NONE else {
+        guard duckdb_v2_parse_sql(connection, statement, idx_t(statement.utf8.count), false, &iterator, &error) == DUCKDB_V2_ERROR_NONE else {
             return ([], LocalSyntax.take(&error))
         }
         defer { _ = duckdb_v2_statement_iterator_destroy(&iterator) }
